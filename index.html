@@ -759,6 +759,7 @@
             charts[m.key] = new Chart(document.getElementById("c-" + m.key), {
               type: "line",
               data: { datasets },
+              plugins: [hideTipWhileDragging],
               options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -904,6 +905,37 @@
           },
           true,
         ),
+      );
+
+      // The hover box gets in the way while zooming or panning, so hide it once a drag starts.
+      // It comes back the next time the pointer moves over a chart.
+      let press = null; // where the mouse button or finger went down
+      const hideTipWhileDragging = {
+        id: "hideTipWhileDragging",
+        beforeTooltipDraw: (chart) => !chart._dragging,
+      };
+      function clearTip(c) {
+        c.setActiveElements([]);
+        c.tooltip.setActiveElements([], { x: 0, y: 0 });
+        c.draw();
+      }
+      document.addEventListener("pointerdown", (e) => {
+        const c = Object.values(charts).find((x) => x.canvas === e.target);
+        press = c ? { c, x: e.clientX, y: e.clientY } : null;
+      }, true);
+      document.addEventListener("pointermove", (e) => {
+        if (!press || press.c._dragging || !e.buttons) return;
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return; // a click, not a drag
+        press.c._dragging = true;
+        clearTip(press.c);
+      }, true);
+      ["pointerup", "pointercancel"].forEach((type) =>
+        document.addEventListener(type, () => {
+          const c = press && press.c;
+          press = null;
+          if (!c || !c._dragging) return;
+          setTimeout(() => { c._dragging = false; clearTip(c); }, 0); // after the zoom or pan has finished
+        }, true),
       );
 
       // mode is what dragging on this chart does: "zoom" or "pan"
