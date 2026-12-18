@@ -356,13 +356,8 @@
           dec: 0,
           aliases: ["h", "hum", "humidity"],
         },
-        {
-          key: "pm25",
-          label: "PM2.5",
-          unit: "µg/m³",
-          dec: 1,
-          aliases: ["pm", "pm25", "pm2.5", "pm2_5"],
-        },
+        // PM2.5 is hidden because that sensor is not working. To bring it back, uncomment the next line.
+        // { key: "pm25", label: "PM2.5", unit: "µg/m³", dec: 1, aliases: ["pm", "pm25", "pm2.5", "pm2_5"] },
         {
           key: "co2",
           label: "CO₂",
