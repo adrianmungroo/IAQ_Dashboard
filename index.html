@@ -798,10 +798,19 @@
                 scales: {
                   x: {
                     type: "linear",
-                    ticks: { maxTicksLimit: 6, callback: (v) => fmtTime(v) },
-                    grid: { display: false },
+                    // Always 4 labels in the same spots, never tilted, so only their text changes while panning.
+                    afterBuildTicks: (axis) => {
+                      axis.ticks = [0, 1, 2, 3].map((i) => ({ value: axis.min + ((axis.max - axis.min) * i) / 3 }));
+                    },
+                    ticks: { autoSkip: false, maxRotation: 0, align: "inner", callback: (v) => tickLabel(v) },
+                    grid: { color: "rgba(128,140,170,.15)" }, // faint line at each time label
                   },
-                  y: { grace: "8%", grid: { color: "rgba(128,140,170,.15)" } },
+                  y: {
+                    grace: "8%",
+                    grid: { color: "rgba(128,140,170,.15)" },
+                    afterFit: (axis) => (axis.width = 48), // fixed width so the plot never shifts sideways
+                    ticks: { includeBounds: false },       // skip the odd-looking top and bottom numbers
+                  },
                 },
               },
             });
@@ -906,6 +915,12 @@
           true,
         ),
       );
+
+      // Two short lines (date, then time) fit without tilting, even on a phone.
+      const tickLabel = (ms) => [
+        new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" }),
+        new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      ];
 
       // The hover box gets in the way while zooming or panning, so hide it once a drag starts.
       // It comes back the next time the pointer moves over a chart.
