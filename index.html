@@ -736,7 +736,9 @@
               borderColor: colour[id],
               backgroundColor: colour[id],
               borderWidth: 2,
-              pointRadius: pts.length > 300 ? 0 : 2,
+              // No dots on the line. A reading with gaps on both sides has no line to draw, so it keeps one.
+              pointRadius: pts.map((p, i) => (p.y !== null && pts[i - 1]?.y == null && pts[i + 1]?.y == null ? 2 : 0)),
+              pointHoverRadius: 4, // the dot appears where you hover
               tension: 0.25,
               spanGaps: false,
             };
