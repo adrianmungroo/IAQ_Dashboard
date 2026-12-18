@@ -25,9 +25,17 @@
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
   .dot.off { background: var(--bad); }
   .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .controls button { border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  .controls button { font-family: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
          padding: 7px 14px; border-radius: 999px; cursor: pointer; font-size: 13px; }
   .controls button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .rangebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 12px; font-size: 13px; color: var(--muted); }
+  .rangebar input, .rangebar button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+         border-radius: 999px; padding: 6px 12px; }
+  .rangebar button { cursor: pointer; }
+  .rangebar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .rangebar #download { margin-left: auto; }
+  button.chip { color: inherit; font-family: inherit; cursor: pointer; }
+  button.chip.hidden { opacity: .4; text-decoration: line-through; }
   main { padding: 12px 32px 40px; max-width: 1400px; margin: 0 auto; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 14px 0 22px; }
   .tile, .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
@@ -50,7 +58,8 @@
   #msg { display: none; margin: 14px 0; padding: 14px 18px; border-radius: 12px;
          background: #fff4e5; color: #7a4a00; border: 1px solid #ffd9a0; font-size: 14px; line-height: 1.5; }
   footer { text-align: center; color: var(--muted); font-size: 12.5px; padding: 8px 20px 36px; }
-  footer a { color: var(--accent); }
+  footer a, .sub a { color: var(--accent); }
+  :root { color-scheme: light dark; }
   @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } header, main { padding-left: 16px; padding-right: 16px; } }
 </style>
 </head>
@@ -58,11 +67,17 @@
 <header>
   <div>
     <h1>Indoor Air Quality</h1>
-    <div class="sub">Live from our own <a href="https://docs.google.com/spreadsheets/d/1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4/edit?gid=0#gid=0" target="_blank"></a>Google Sheet</a></div>
+    <div class="sub">Live from our own <a href="https://docs.google.com/spreadsheets/d/1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4/edit?gid=0#gid=0" target="_blank">Google Sheet</a></div>
   </div>
   <div class="controls" id="controls"></div>
 </header>
 <main>
+  <div class="rangebar">
+    <label>From <input type="datetime-local" id="from"></label>
+    <label>To <input type="datetime-local" id="to"></label>
+    <button id="apply">Show range</button>
+    <button id="download">Download data (CSV)</button>
+  </div>
   <div id="msg"></div>
   <div class="badge"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
   <div class="tiles" id="tiles"></div>
@@ -70,7 +85,7 @@
   <div class="grid" id="grid"></div>
 </main>
 <footer>
-  Tip: drag a box on any chart to zoom in; each chart zooms on its own. Double-click a chart to reset it, or press Reset zoom for all.<br>
+  Tip: click a sensor to hide or show it. Drag a box on any chart to zoom in; each chart zooms on its own. Double-click a chart to reset it, or press Reset zoom for all.<br>
   Sensors &rarr; Zigbee hub &rarr; Particle Boron &rarr; Google Sheet &rarr; this page.
   Gaps in a line mean that sensor sent no data at that time (we never plot a missing reading as zero).
 </footer>
@@ -80,6 +95,7 @@
 const SHEET_ID = "1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4";
 const TABS = ["Readings", "Raw"];      // tried in this order; first one that works is used
 const REFRESH_MINUTES = 5;
+const PRESET_FETCH_DAYS = 8;           // the preset buttons only download this much (7 days + 1 spare for time zones)
 // =============================================================================
 
 const METRICS = [
@@ -96,6 +112,9 @@ const RANGES = [["4 hours", 4*3600e3], ["12 hours", 12*3600e3], ["24 hours", 24*
 let rangeMs = RANGES[2][1];   // opens on 24 hours
 let rows = [];          // {t: ms, id: "0x5c54", temp: n|null, ...}
 const charts = {};
+let custom = null;          // {from, to} in ms when a custom date range is showing
+const hidden = new Set();   // sensor ids switched off
+const known = new Map();    // sensor id -> last time heard, among everything loaded so far
 
 // ---------- reading the sheet ----------
 function parseCSV(text) {
@@ -204,18 +223,27 @@ function rowsFromTable(table) {
   return out;
 }
 
-async function loadSheet() {
-  if (new URLSearchParams(location.search).has("demo")) return demoRows();
+const pad = n => String(n).padStart(2, "0");
+const stamp = ms => { const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+// Asks Google to send only rows whose Time (column A) is inside from..to.
+async function loadSheet(from, to) {
+  if (new URLSearchParams(location.search).has("demo")) return demoRows().filter(r => r.t >= from && (!to || r.t <= to));
+  let query = `select * where A >= datetime '${stamp(from)}'`;
+  if (to) query += ` and A <= datetime '${stamp(to)}'`;
   let lastErr;
   for (const tab of TABS) {
     try {
-      const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}&_=${Date.now()}`;
+      const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`
+                + `&tq=${encodeURIComponent(query)}&_=${Date.now()}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      if (text.trim().startsWith("<")) throw new Error("Sheet is private (got a sign-in page)");
-      const r = rowsFromTable(parseCSV(text));
-      if (r.length) return r;
+      if (!text.trim().startsWith('"')) throw new Error("Sheet is private or the request was refused");
+      const table = parseCSV(text);
+      const r = rowsFromTable(table);
+      if (r.length || table.length === 1) return r;      // headings only = nothing in that range
       lastErr = new Error(`Tab "${tab}" had no readable rows`);
     } catch (e) { lastErr = e; }
   }
@@ -250,12 +278,10 @@ const ago = ms => { const m = Math.round((Date.now() - ms) / 60e3);
   return m < 1 ? "just now" : m < 90 ? `${m} min ago` : m < 2880 ? `${Math.round(m/60)} h ago` : `${Math.round(m/1440)} days ago`; };
 
 function render() {
-  const sensors = [...new Set(rows.filter(r => r.id !== "average").map(r => r.id))].sort();
-  if (!sensors.length) sensors.push(...new Set(rows.map(r => r.id)));
-  const colour = Object.fromEntries(sensors.map((id, i) => [id, PALETTE[i % PALETTE.length]]));
-  const tMax = Math.max(...rows.map(r => r.t));
-  const tMin = rangeMs === Infinity ? Math.min(...rows.map(r => r.t)) : tMax - rangeMs;
-  const view = rows.filter(r => r.t >= tMin && sensors.includes(r.id));
+  const all = allSensors();
+  const sensors = all.filter(id => !hidden.has(id));
+  const colour = Object.fromEntries(all.map((id, i) => [id, PALETTE[i % PALETTE.length]]));
+  const { tMin, tMax, view } = currentView();
 
   // typical gap between packets of a sensor -> where to break lines
   const step = {};
@@ -280,10 +306,20 @@ function render() {
   });
 
   // sensor chips
-  document.getElementById("sensors").innerHTML = sensors.map(id => {
-    const last = Math.max(...rows.filter(r => r.id === id).map(r => r.t));
-    return `<div class="chip"><span class="sw" style="background:${colour[id]}"></span><b>${id}</b><small>last heard ${ago(last)}</small></div>`;
-  }).join("");
+  const box = document.getElementById("sensors");
+  box.innerHTML = "";
+  all.forEach(id => {
+    const b = document.createElement("button");
+    b.className = "chip" + (hidden.has(id) ? " hidden" : "");
+    b.title = hidden.has(id) ? "Click to show" : "Click to hide";
+    b.setAttribute("aria-pressed", String(!hidden.has(id)));
+    b.innerHTML = `<span class="sw"></span><b></b><small></small>`;
+    b.children[0].style.background = colour[id];
+    b.children[1].textContent = id;                      // textContent: sheet text is never run as HTML
+    b.children[2].textContent = rows.some(r => r.id === id) ? `${custom ? "last in range" : "last heard"} ${ago(known.get(id))}` : "nothing in range";
+    b.onclick = () => { hidden.has(id) ? hidden.delete(id) : hidden.add(id); render(); };
+    box.appendChild(b);
+  });
 
   // charts
   const grid = document.getElementById("grid");
@@ -319,9 +355,42 @@ function render() {
     if (!c._zoomed) { c.options.scales.x.min = tMin; c.options.scales.x.max = tMax; }
     c.update();
   });
-  document.getElementById("status").textContent =
-    `${sensors.length} sensors · ${view.length.toLocaleString()} readings · latest ${fmtTime(tMax)} (${ago(tMax)})`;
-  document.getElementById("dot").className = "dot" + (Date.now() - tMax > 3 * 3600e3 ? " off" : "");
+  const newest = view.reduce((m, r) => Math.max(m, r.t), 0);
+  document.getElementById("status").textContent = !view.length
+    ? (all.length && !sensors.length ? "All sensors are switched off" : "No data in this time range")
+    : `${sensors.length} of ${all.length} sensors · ${view.length.toLocaleString()} readings · ` +
+      (custom ? `${fmtTime(tMin)} to ${fmtTime(tMax)}` : `latest ${fmtTime(newest)} (${ago(newest)})`);
+  document.getElementById("dot").className = "dot" + (!custom && Date.now() - newest > 3 * 3600e3 ? " off" : "");
+}
+
+function allSensors() {
+  const ids = [...known.keys()].sort();
+  const real = ids.filter(id => id !== "average");
+  return real.length ? real : ids;
+}
+
+// The time window on screen, and the readings in it from the sensors that are switched on.
+function currentView() {
+  const newest = rows.reduce((m, r) => Math.max(m, r.t), 0);
+  const tMax = custom ? custom.to : (newest || Date.now());
+  const tMin = custom ? custom.from : tMax - rangeMs;
+  const on = new Set(allSensors().filter(id => !hidden.has(id)));
+  return { tMin, tMax, view: rows.filter(r => r.t >= tMin && r.t <= tMax && on.has(r.id)) };
+}
+
+function downloadCSV() {
+  const { view } = currentView();
+  if (!view.length) return;
+  const head = ["Time", "Sensor", ...METRICS.map(m => `${m.label} (${m.unit})`)];
+  const safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;       // stop spreadsheet programs running text as a formula
+  const lines = [head, ...[...view].sort((a, b) => a.t - b.t || a.id.localeCompare(b.id))
+    .map(r => [stamp(r.t), safe(r.id.replace(/[",\r\n]/g, "")), ...METRICS.map(m => r[m.key] ?? "")])];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.join(",")).join("\r\n")], { type: "text/csv" }));
+  const day = ms => stamp(ms).slice(0, 10);
+  link.download = `iaq_${day(view[0].t)}_to_${day(view[view.length - 1].t)}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 // Each chart zooms on its own. Remember which ones are zoomed so auto-refresh doesn't undo it.
@@ -347,25 +416,56 @@ function buildControls() {
   el.appendChild(rz);
   RANGES.forEach(([name, ms]) => {
     const b = document.createElement("button");
-    b.textContent = name; b.className = ms === rangeMs ? "on" : "";
-    b.onclick = () => { rangeMs = ms; resetZoom(); [...el.children].forEach(x => x.className = ""); b.className = "on"; if (rows.length) render(); };
+    b.textContent = name; b.className = "range" + (ms === rangeMs ? " on" : "");
+    b.onclick = () => {
+      const wasCustom = custom !== null;
+      rangeMs = ms; custom = null; highlight(b); resetZoom();
+      if (wasCustom) refresh();                        // the last week has to be downloaded again
+    };
     el.appendChild(b);
   });
+
+  document.getElementById("download").onclick = downloadCSV;
+  document.getElementById("apply").onclick = () => {
+    const from = new Date(document.getElementById("from").value).getTime();
+    const to = new Date(document.getElementById("to").value).getTime() + 59999;   // include the whole last minute
+    if (!(from < to)) { showMessage("Pick both a <b>From</b> and a later <b>To</b> date and time."); return; }
+    custom = { from, to }; highlight(document.getElementById("apply")); resetZoom(); refresh();
+  };
 }
 
-async function refresh() {
+function highlight(button) {
+  document.querySelectorAll(".range, #apply").forEach(x => x.classList.remove("on"));
+  button.classList.add("on");
+}
+
+function showMessage(html) {
   const msg = document.getElementById("msg");
+  msg.innerHTML = html; msg.style.display = html ? "block" : "none";
+}
+
+let latestRequest = 0;
+async function refresh() {
+  const request = ++latestRequest;
+  const from = custom ? custom.from : Date.now() - PRESET_FETCH_DAYS * 86400e3;
+  document.getElementById("status").textContent = "Loading…";
   try {
-    rows = await loadSheet();
-    msg.style.display = "none";
+    const loaded = await loadSheet(from, custom ? custom.to : null);
+    if (request !== latestRequest) return;             // a newer choice was made while waiting
+    rows = loaded;
+    if (!custom) known.clear();
+    const seen = new Map();
+    rows.forEach(r => seen.set(r.id, Math.max(seen.get(r.id) || 0, r.t)));
+    seen.forEach((t, id) => known.set(id, t));
+    showMessage("");
     render();
   } catch (e) {
+    if (request !== latestRequest) return;
     document.getElementById("dot").className = "dot off";
     document.getElementById("status").textContent = "Could not load the sheet";
-    msg.style.display = "block";
-    msg.innerHTML = `<b>Couldn't read the Google Sheet</b> (${e.message}).<br>
+    showMessage(`<b>Couldn't read the Google Sheet</b> (${e.message}).<br>
       In the sheet click <b>Share &rarr; General access &rarr; Anyone with the link &rarr; Viewer</b>, then reload.
-      To just preview the look, add <code>?demo</code> to the address.`;
+      To just preview the look, add <code>?demo</code> to the address.`);
   }
 }
 
