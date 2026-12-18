@@ -424,8 +424,8 @@
 
       // ---------- units ----------
       // The sheet and all the stored readings stay in SI; conversion happens only when showing or downloading.
-      let imperial = false;
-      try { imperial = localStorage.getItem("iaqUnits") === "imperial"; } catch (e) {}
+      let imperial = true; // the default; a visitor who picks SI keeps SI
+      try { imperial = localStorage.getItem("iaqUnits") !== "si"; } catch (e) {}
       const inUnits = (m) => (imperial && m.imperial ? m.imperial : m); // unit, dec and range to show
       const convert = (m, v) => (v === null || !imperial || !m.imperial ? v : m.imperial.convert(v));
 
