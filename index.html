@@ -1,477 +1,1039 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Indoor Air Quality Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
-<style>
-  :root {
-    --bg: #f4f6fb; --card: #ffffff; --ink: #1c2434; --muted: #6b7690; --line: #e3e8f2;
-    --accent: #3b6cff; --good: #1fa971; --bad: #e5484d;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0e1320; --card: #171e30; --ink: #e8ecf6; --muted: #8f9bb8; --line: #263049; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-         background: var(--bg); color: var(--ink); }
-  header { padding: 28px 32px 8px; display: flex; flex-wrap: wrap; gap: 16px;
-           align-items: flex-end; justify-content: space-between; }
-  h1 { margin: 0; font-size: 26px; letter-spacing: -.01em; }
-  .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
-  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
-  .dot.off { background: var(--bad); }
-  .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .controls button { font-family: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
-         padding: 7px 14px; border-radius: 999px; cursor: pointer; font-size: 13px; }
-  .controls button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .rangebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 12px; font-size: 13px; color: var(--muted); }
-  .rangebar input, .rangebar button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
-         border-radius: 999px; padding: 6px 12px; }
-  .rangebar button { cursor: pointer; }
-  .rangebar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .rangebar #download { margin-left: auto; }
-  button.chip { color: inherit; font-family: inherit; cursor: pointer; }
-  button.chip.hidden { opacity: .4; text-decoration: line-through; }
-  main { padding: 12px 32px 40px; max-width: 1400px; margin: 0 auto; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 14px 0 22px; }
-  .tile, .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-         box-shadow: 0 1px 2px rgba(20,30,60,.04); }
-  .tile { padding: 16px 18px; }
-  .tile .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .tile .value { font-size: 32px; font-weight: 650; margin-top: 6px; letter-spacing: -.02em; }
-  .tile .unit { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 3px; }
-  .tile .note { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .sensors { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
-  .chip { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px;
-          background: var(--card); border: 1px solid var(--line); font-size: 13px; }
-  .chip .sw { width: 11px; height: 11px; border-radius: 3px; }
-  .chip small { color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
-  .card { padding: 18px 18px 12px; }
-  .card h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
-  .card h2 span { color: var(--muted); font-weight: 400; }
-  .chartbox { position: relative; height: 240px; }
-  #msg { display: none; margin: 14px 0; padding: 14px 18px; border-radius: 12px;
-         background: #fff4e5; color: #7a4a00; border: 1px solid #ffd9a0; font-size: 14px; line-height: 1.5; }
-  footer { text-align: center; color: var(--muted); font-size: 12.5px; padding: 8px 20px 36px; }
-  footer a, .sub a { color: var(--accent); }
-  :root { color-scheme: light dark; }
-  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } header, main { padding-left: 16px; padding-right: 16px; } }
-</style>
-</head>
-<body>
-<header>
-  <div>
-    <h1>Indoor Air Quality</h1>
-    <div class="sub">Live from our own <a href="https://docs.google.com/spreadsheets/d/1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4/edit?gid=0#gid=0" target="_blank">Google Sheet</a></div>
-  </div>
-  <div class="controls" id="controls"></div>
-</header>
-<main>
-  <div class="rangebar">
-    <label>From <input type="datetime-local" id="from"></label>
-    <label>To <input type="datetime-local" id="to"></label>
-    <button id="apply">Show range</button>
-    <button id="download">Download data (CSV)</button>
-  </div>
-  <div id="msg"></div>
-  <div class="badge"><span class="dot" id="dot"></span><span id="status">Loading&hellip;</span></div>
-  <div class="tiles" id="tiles"></div>
-  <div class="sensors" id="sensors"></div>
-  <div class="grid" id="grid"></div>
-</main>
-<footer>
-  Tip: click a sensor to hide or show it. Drag a box on any chart to zoom in; each chart zooms on its own. Double-click a chart to reset it, or press Reset zoom for all.<br>
-  Sensors &rarr; Zigbee hub &rarr; Particle Boron &rarr; Google Sheet &rarr; this page.
-  Gaps in a line mean that sensor sent no data at that time (we never plot a missing reading as zero).
-</footer>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Indoor Air Quality Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+    <style>
+      :root {
+        --bg: #f4f6fb;
+        --card: #ffffff;
+        --ink: #1c2434;
+        --muted: #6b7690;
+        --line: #e3e8f2;
+        --accent: #3b6cff;
+        --good: #1fa971;
+        --bad: #e5484d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0e1320;
+          --card: #171e30;
+          --ink: #e8ecf6;
+          --muted: #8f9bb8;
+          --line: #263049;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        padding: 28px 32px 8px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+      h1 {
+        margin: 0;
+        font-size: 26px;
+        letter-spacing: -0.01em;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 14px;
+        margin-top: 4px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--good);
+      }
+      .dot.off {
+        background: var(--bad);
+      }
+      .controls {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .controls button {
+        font-family: inherit;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        padding: 7px 14px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .controls button.on {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .rangebar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin: 4px 0 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .rangebar input,
+      .rangebar button {
+        font: inherit;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        border-radius: 999px;
+        padding: 6px 12px;
+      }
+      .rangebar button {
+        cursor: pointer;
+      }
+      .rangebar button.on {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .cardhead {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .cardhead h2 {
+        margin: 0;
+      }
+      .tools {
+        display: inline-flex;
+        gap: 4px;
+      }
+      .tools button {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+      }
+      .tools button.on {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .tools svg {
+        width: 15px;
+        height: 15px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .rangebar #download {
+        margin-left: auto;
+      }
+      button.chip {
+        color: inherit;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      button.chip.hidden {
+        opacity: 0.4;
+        text-decoration: line-through;
+      }
+      main {
+        padding: 12px 32px 40px;
+        max-width: 1400px;
+        margin: 0 auto;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 14px;
+        margin: 14px 0 22px;
+      }
+      .tile,
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 1px 2px rgba(20, 30, 60, 0.04);
+      }
+      .tile {
+        padding: 16px 18px;
+      }
+      .tile .label {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      .tile .value {
+        font-size: 32px;
+        font-weight: 650;
+        margin-top: 6px;
+        letter-spacing: -0.02em;
+      }
+      .tile .unit {
+        font-size: 14px;
+        color: var(--muted);
+        font-weight: 500;
+        margin-left: 3px;
+      }
+      .tile .note {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .sensors {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 22px;
+      }
+      .chip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .chip .sw {
+        width: 11px;
+        height: 11px;
+        border-radius: 3px;
+      }
+      .chip small {
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+        gap: 18px;
+      }
+      .card {
+        padding: 18px 18px 12px;
+      }
+      .card h2 {
+        margin: 0 0 10px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .card h2 span {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .chartbox {
+        position: relative;
+        height: 240px;
+      }
+      #msg {
+        display: none;
+        margin: 14px 0;
+        padding: 14px 18px;
+        border-radius: 12px;
+        background: #fff4e5;
+        color: #7a4a00;
+        border: 1px solid #ffd9a0;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      footer {
+        text-align: center;
+        color: var(--muted);
+        font-size: 12.5px;
+        padding: 8px 20px 36px;
+      }
+      footer a,
+      .sub a {
+        color: var(--accent);
+      }
+      :root {
+        color-scheme: light dark;
+      }
+      @media (max-width: 520px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        header,
+        main {
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Indoor Air Quality</h1>
+        <div class="sub">Smart Campus team ASDL</div>
+      </div>
+      <div class="controls" id="controls"></div>
+    </header>
+    <main>
+      <div class="rangebar">
+        <label>From <input type="datetime-local" id="from" /></label>
+        <label>To <input type="datetime-local" id="to" /></label>
+        <button id="apply">Show range</button>
+        <button id="download">Download data (CSV)</button>
+      </div>
+      <div id="msg"></div>
+      <div class="badge">
+        <span class="dot" id="dot"></span
+        ><span id="status">Loading&hellip;</span>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <div class="sensors" id="sensors"></div>
+      <div class="grid" id="grid"></div>
+    </main>
+    <footer>
+      Tip: click a sensor to hide or show it. On each chart, pick the magnifier
+      to drag a zoom box, or the arrows to drag the chart around (on phones,
+      pinch to zoom). Double-click a chart to reset it, or press Reset zoom for
+      all.<br />
+      Sensors &rarr; Zigbee hub &rarr; Particle Boron &rarr; Google Sheet &rarr;
+      this page. Gaps in a line mean that sensor sent no data at that time (we
+      never plot a missing reading as zero).
+    </footer>
 
-<script>
-// ============ SETTINGS (the only part you normally need to edit) ============
-const SHEET_ID = "1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4";
-const TABS = ["Readings", "Raw"];      // tried in this order; first one that works is used
-const REFRESH_MINUTES = 5;
-const PRESET_FETCH_DAYS = 8;           // the preset buttons only download this much (7 days + 1 spare for time zones)
-// =============================================================================
+    <script>
+      // ============ SETTINGS (the only part you normally need to edit) ============
+      const SHEET_ID = "1u4E0OTx7kh69mBxh_ZfU2Wir7nKAXp3CUp1WegcHt_4";
+      const TABS = ["Readings", "Raw"]; // tried in this order; first one that works is used
+      const REFRESH_MINUTES = 5;
+      const PRESET_FETCH_DAYS = 8; // the preset buttons only download this much (7 days + 1 spare for time zones)
+      // =============================================================================
 
-const METRICS = [
-  { key: "temp",  label: "Temperature", unit: "°C",    dec: 1, aliases: ["t","temp","temperature"] },
-  { key: "hum",   label: "Humidity",    unit: "%",     dec: 0, aliases: ["h","hum","humidity"] },
-  { key: "pm25",  label: "PM2.5",       unit: "µg/m³", dec: 1, aliases: ["pm","pm25","pm2.5","pm2_5"] },
-  { key: "co2",   label: "CO₂",         unit: "ppm",   dec: 0, aliases: ["c","co2"] },
-  { key: "press", label: "Pressure",    unit: "hPa",   dec: 0, aliases: ["p","press","pressure"] },
-  { key: "alt",   label: "Altitude",    unit: "m",     dec: 0, aliases: ["a","alt","altitude"] },
-];
-const PALETTE = ["#3b6cff", "#f5a524", "#1fa971", "#e5484d", "#8e5cf7", "#0ea5b7"];
-const RANGES = [["4 hours", 4*3600e3], ["12 hours", 12*3600e3], ["24 hours", 24*3600e3], ["7 days", 7*86400e3]];
+      const METRICS = [
+        {
+          key: "temp",
+          label: "Temperature",
+          unit: "°C",
+          dec: 1,
+          aliases: ["t", "temp", "temperature"],
+        },
+        {
+          key: "hum",
+          label: "Humidity",
+          unit: "%",
+          dec: 0,
+          aliases: ["h", "hum", "humidity"],
+        },
+        {
+          key: "pm25",
+          label: "PM2.5",
+          unit: "µg/m³",
+          dec: 1,
+          aliases: ["pm", "pm25", "pm2.5", "pm2_5"],
+        },
+        {
+          key: "co2",
+          label: "CO₂",
+          unit: "ppm",
+          dec: 0,
+          aliases: ["c", "co2"],
+        },
+        {
+          key: "press",
+          label: "Pressure",
+          unit: "hPa",
+          dec: 0,
+          aliases: ["p", "press", "pressure"],
+        },
+        {
+          key: "alt",
+          label: "Altitude",
+          unit: "m",
+          dec: 0,
+          aliases: ["a", "alt", "altitude"],
+        },
+      ];
+      const PALETTE = [
+        "#3b6cff",
+        "#f5a524",
+        "#1fa971",
+        "#e5484d",
+        "#8e5cf7",
+        "#0ea5b7",
+      ];
+      const RANGES = [
+        ["4 hours", 4 * 3600e3],
+        ["12 hours", 12 * 3600e3],
+        ["24 hours", 24 * 3600e3],
+        ["7 days", 7 * 86400e3],
+      ];
 
-let rangeMs = RANGES[2][1];   // opens on 24 hours
-let rows = [];          // {t: ms, id: "0x5c54", temp: n|null, ...}
-const charts = {};
-let custom = null;          // {from, to} in ms when a custom date range is showing
-const hidden = new Set();   // sensor ids switched off
-const known = new Map();    // sensor id -> last time heard, among everything loaded so far
+      let rangeMs = RANGES[2][1]; // opens on 24 hours
+      let rows = []; // {t: ms, id: "0x5c54", temp: n|null, ...}
+      const charts = {};
+      const ICONS = {
+        // the tiny buttons on each chart
+        zoom: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 8v5M8 10.5h5"/></svg>',
+        pan: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
+      };
+      const MIN_DRAG = 15; // pixels; anything smaller is a tap or a shaky click, not a zoom box
+      let drag = null; // size of the box currently being dragged
+      let custom = null; // {from, to} in ms when a custom date range is showing
+      const hidden = new Set(); // sensor ids switched off
+      const known = new Map(); // sensor id -> last time heard, among everything loaded so far
 
-// ---------- reading the sheet ----------
-function parseCSV(text) {
-  const out = []; let row = [], cell = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"' && text[i+1] === '"') { cell += '"'; i++; }
-      else if (c === '"') q = false;
-      else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n") { row.push(cell); out.push(row); row = []; cell = ""; }
-    else if (c !== "\r") cell += c;
-  }
-  if (cell !== "" || row.length) { row.push(cell); out.push(row); }
-  return out;
-}
+      // ---------- reading the sheet ----------
+      function parseCSV(text) {
+        const out = [];
+        let row = [],
+          cell = "",
+          q = false;
+        for (let i = 0; i < text.length; i++) {
+          const c = text[i];
+          if (q) {
+            if (c === '"' && text[i + 1] === '"') {
+              cell += '"';
+              i++;
+            } else if (c === '"') q = false;
+            else cell += c;
+          } else if (c === '"') q = true;
+          else if (c === ",") {
+            row.push(cell);
+            cell = "";
+          } else if (c === "\n") {
+            row.push(cell);
+            out.push(row);
+            row = [];
+            cell = "";
+          } else if (c !== "\r") cell += c;
+        }
+        if (cell !== "" || row.length) {
+          row.push(cell);
+          out.push(row);
+        }
+        return out;
+      }
 
-function num(v) {
-  if (v === undefined || v === null) return null;
-  const s = String(v).trim();
-  if (s === "" || /^(nan|null|none|n\/a|-)$/i.test(s)) return null;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
-}
+      function num(v) {
+        if (v === undefined || v === null) return null;
+        const s = String(v).trim();
+        if (s === "" || /^(nan|null|none|n\/a|-)$/i.test(s)) return null;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : null;
+      }
 
-function metricOf(name) {
-  const k = String(name).trim().toLowerCase();
-  return METRICS.find(m => m.aliases.includes(k));
-}
+      function metricOf(name) {
+        const k = String(name).trim().toLowerCase();
+        return METRICS.find((m) => m.aliases.includes(k));
+      }
 
-// A message may hold several sensors. Returns [{id, active, values{}}]
-function spokesFromText(text) {
-  text = String(text || "").trim();
-  const spokes = [];
-  if (text.startsWith("START|")) {
-    text.split("|").filter(p => p.startsWith("ID:")).forEach(p => {
-      const o = {};
-      p.split(",").forEach(pair => { const i = pair.indexOf(":"); o[pair.slice(0,i)] = pair.slice(i+1); });
-      spokes.push(o);
-    });
-  } else {
-    try { collect(JSON.parse(text), spokes); } catch (e) {}
-  }
-  return spokes;
-}
-function collect(v, out) {
-  if (v === null || typeof v !== "object") return;
-  if ("ID" in v || "id" in v) {
-    const idKey = "ID" in v ? "ID" : "id";
-    if (Array.isArray(v[idKey])) {
-      v[idKey].forEach((_, i) => {
-        const o = {};
-        Object.keys(v).forEach(k => o[k] = Array.isArray(v[k]) ? v[k][i] : v[k]);
-        out.push(o);
-      });
-    } else out.push(v);
-    return;
-  }
-  // The hub's averaged message has no ID: treat it as one pseudo-sensor.
-  if (Object.keys(v).some(k => metricOf(k) && k.length > 1)) { out.push(Object.assign({ ID: "average" }, v)); return; }
-  Object.keys(v).forEach(k => collect(v[k], out));
-}
+      // A message may hold several sensors. Returns [{id, active, values{}}]
+      function spokesFromText(text) {
+        text = String(text || "").trim();
+        const spokes = [];
+        if (text.startsWith("START|")) {
+          text
+            .split("|")
+            .filter((p) => p.startsWith("ID:"))
+            .forEach((p) => {
+              const o = {};
+              p.split(",").forEach((pair) => {
+                const i = pair.indexOf(":");
+                o[pair.slice(0, i)] = pair.slice(i + 1);
+              });
+              spokes.push(o);
+            });
+        } else {
+          try {
+            collect(JSON.parse(text), spokes);
+          } catch (e) {}
+        }
+        return spokes;
+      }
+      function collect(v, out) {
+        if (v === null || typeof v !== "object") return;
+        if ("ID" in v || "id" in v) {
+          const idKey = "ID" in v ? "ID" : "id";
+          if (Array.isArray(v[idKey])) {
+            v[idKey].forEach((_, i) => {
+              const o = {};
+              Object.keys(v).forEach(
+                (k) => (o[k] = Array.isArray(v[k]) ? v[k][i] : v[k]),
+              );
+              out.push(o);
+            });
+          } else out.push(v);
+          return;
+        }
+        // The hub's averaged message has no ID: treat it as one pseudo-sensor.
+        if (Object.keys(v).some((k) => metricOf(k) && k.length > 1)) {
+          out.push(Object.assign({ ID: "average" }, v));
+          return;
+        }
+        Object.keys(v).forEach((k) => collect(v[k], out));
+      }
 
-function rowFromSpoke(t, s) {
-  const r = { t, id: String(s.ID ?? s.id ?? s.Id).toLowerCase() };
-  const act = String(s.ACT ?? s.act ?? s.Active ?? s.active ?? "Y").trim().toUpperCase();
-  METRICS.forEach(m => r[m.key] = null);
-  Object.keys(s).forEach(k => {
-    const m = metricOf(k);
-    if (m) r[m.key] = act === "N" ? null : num(s[k]);   // inactive sensor => gap, not zeros
-  });
-  return r;
-}
+      function rowFromSpoke(t, s) {
+        const r = { t, id: String(s.ID ?? s.id ?? s.Id).toLowerCase() };
+        const act = String(s.ACT ?? s.act ?? s.Active ?? s.active ?? "Y")
+          .trim()
+          .toUpperCase();
+        METRICS.forEach((m) => (r[m.key] = null));
+        Object.keys(s).forEach((k) => {
+          const m = metricOf(k);
+          if (m) r[m.key] = act === "N" ? null : num(s[k]); // inactive sensor => gap, not zeros
+        });
+        return r;
+      }
 
-// The sheet writes dates day-first ("14/12/2026 15:40:53"); also accepts ISO.
-function parseTime(v) {
-  v = String(v || "").trim();
-  const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime();
-  return new Date(v).getTime();
-}
+      // The sheet writes dates day-first ("14/12/2026 15:40:53"); also accepts ISO.
+      function parseTime(v) {
+        v = String(v || "").trim();
+        const m = v.match(
+          /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?/,
+        );
+        if (m)
+          return new Date(
+            +m[3],
+            +m[2] - 1,
+            +m[1],
+            +m[4],
+            +m[5],
+            +(m[6] || 0),
+          ).getTime();
+        return new Date(v).getTime();
+      }
 
-function rowsFromTable(table) {
-  const head = table[0].map(h => h.trim());
-  const lower = head.map(h => h.toLowerCase());
-  const iTime = lower.findIndex(h => h === "time" || h === "timestamp" || h === "published_at");
-  const iData = lower.indexOf("data");
-  const iId = lower.findIndex(h => h === "id");
-  const out = [];
-  for (const cells of table.slice(1)) {
-    const t = parseTime(cells[iTime >= 0 ? iTime : 0]);
-    if (!Number.isFinite(t)) continue;
-    if (iData >= 0 && iId < 0) {                      // "Raw" tab
-      spokesFromText(cells[iData]).forEach(s => out.push(rowFromSpoke(t, s)));
-    } else if (iId >= 0) {                            // "Readings" tab
-      // Each cell may hold one value per sensor, e.g. "0x5c54,0x5958" and "21.0,21.7"
-      const lists = head.map((h, i) => String(cells[i] ?? "").split(","));
-      lists[iId].forEach((_, n) => {
-        const s = {}; head.forEach((h, i) => s[h] = (lists[i][n] ?? lists[i][0] ?? "").trim());
-        if (s[head[iId]]) out.push(rowFromSpoke(t, s));
-      });
-    }
-  }
-  return out;
-}
+      function rowsFromTable(table) {
+        const head = table[0].map((h) => h.trim());
+        const lower = head.map((h) => h.toLowerCase());
+        const iTime = lower.findIndex(
+          (h) => h === "time" || h === "timestamp" || h === "published_at",
+        );
+        const iData = lower.indexOf("data");
+        const iId = lower.findIndex((h) => h === "id");
+        const out = [];
+        for (const cells of table.slice(1)) {
+          const t = parseTime(cells[iTime >= 0 ? iTime : 0]);
+          if (!Number.isFinite(t)) continue;
+          if (iData >= 0 && iId < 0) {
+            // "Raw" tab
+            spokesFromText(cells[iData]).forEach((s) =>
+              out.push(rowFromSpoke(t, s)),
+            );
+          } else if (iId >= 0) {
+            // "Readings" tab
+            // Each cell may hold one value per sensor, e.g. "0x5c54,0x5958" and "21.0,21.7"
+            const lists = head.map((h, i) => String(cells[i] ?? "").split(","));
+            lists[iId].forEach((_, n) => {
+              const s = {};
+              head.forEach(
+                (h, i) => (s[h] = (lists[i][n] ?? lists[i][0] ?? "").trim()),
+              );
+              if (s[head[iId]]) out.push(rowFromSpoke(t, s));
+            });
+          }
+        }
+        return out;
+      }
 
-const pad = n => String(n).padStart(2, "0");
-const stamp = ms => { const d = new Date(ms);
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+      const pad = (n) => String(n).padStart(2, "0");
+      const stamp = (ms) => {
+        const d = new Date(ms);
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      };
 
-// Asks Google to send only rows whose Time (column A) is inside from..to.
-async function loadSheet(from, to) {
-  if (new URLSearchParams(location.search).has("demo")) return demoRows().filter(r => r.t >= from && (!to || r.t <= to));
-  let query = `select * where A >= datetime '${stamp(from)}'`;
-  if (to) query += ` and A <= datetime '${stamp(to)}'`;
-  let lastErr;
-  for (const tab of TABS) {
-    try {
-      const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`
-                + `&tq=${encodeURIComponent(query)}&_=${Date.now()}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      if (!text.trim().startsWith('"')) throw new Error("Sheet is private or the request was refused");
-      const table = parseCSV(text);
-      const r = rowsFromTable(table);
-      if (r.length || table.length === 1) return r;      // headings only = nothing in that range
-      lastErr = new Error(`Tab "${tab}" had no readable rows`);
-    } catch (e) { lastErr = e; }
-  }
-  throw lastErr || new Error("No data");
-}
+      // Asks Google to send only rows whose Time (column A) is inside from..to.
+      async function loadSheet(from, to) {
+        if (new URLSearchParams(location.search).has("demo"))
+          return demoRows().filter((r) => r.t >= from && (!to || r.t <= to));
+        let query = `select * where A >= datetime '${stamp(from)}'`;
+        if (to) query += ` and A <= datetime '${stamp(to)}'`;
+        let lastErr;
+        for (const tab of TABS) {
+          try {
+            const url =
+              `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}` +
+              `&tq=${encodeURIComponent(query)}&_=${Date.now()}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const text = await res.text();
+            if (!text.trim().startsWith('"'))
+              throw new Error("Sheet is private or the request was refused");
+            const table = parseCSV(text);
+            const r = rowsFromTable(table);
+            if (r.length || table.length === 1) return r; // headings only = nothing in that range
+            lastErr = new Error(`Tab "${tab}" had no readable rows`);
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        throw lastErr || new Error("No data");
+      }
 
-// ---------- demo data (open index.html?demo) so the page can be previewed without the sheet ----------
-function demoRows() {
-  const ids = ["0x5c54", "0x5958", "0x5a6c", "0x79a0"], out = [], now = Date.now();
-  for (let i = 0; i < 7*144; i++) {
-    const t = now - (7*144 - i) * 600e3, d = i / 144;
-    ids.forEach((id, k) => {
-      if (k === 3 && i < 400) return;                       // sensor joins late
-      if (k === 1 && i > 500 && i < 560) return;            // outage
-      if (Math.random() < 0.04) return;                     // lost packets
-      const day = Math.sin((i % 144) / 144 * 2 * Math.PI - 1.5);
-      out.push({ t, id,
-        temp: 22 + k*.6 + day*1.5 + Math.random()*.2,
-        hum: 45 + k*3 - day*6 + Math.random(),
-        pm25: Math.max(1, 8 + k*2 + 5*Math.sin(d*3+k) + Math.random()*2),
-        co2: 520 + k*40 + 250*(day+1) + Math.random()*20,
-        press: 1013 + 4*Math.sin(d) + Math.random()*.3,
-        alt: 290 + k*2 + Math.random()*.5 });
-    });
-  }
-  return out;
-}
+      // ---------- demo data (open index.html?demo) so the page can be previewed without the sheet ----------
+      function demoRows() {
+        const ids = ["0x5c54", "0x5958", "0x5a6c", "0x79a0"],
+          out = [],
+          now = Date.now();
+        for (let i = 0; i < 7 * 144; i++) {
+          const t = now - (7 * 144 - i) * 600e3,
+            d = i / 144;
+          ids.forEach((id, k) => {
+            if (k === 3 && i < 400) return; // sensor joins late
+            if (k === 1 && i > 500 && i < 560) return; // outage
+            if (Math.random() < 0.04) return; // lost packets
+            const day = Math.sin(((i % 144) / 144) * 2 * Math.PI - 1.5);
+            out.push({
+              t,
+              id,
+              temp: 22 + k * 0.6 + day * 1.5 + Math.random() * 0.2,
+              hum: 45 + k * 3 - day * 6 + Math.random(),
+              pm25: Math.max(
+                1,
+                8 + k * 2 + 5 * Math.sin(d * 3 + k) + Math.random() * 2,
+              ),
+              co2: 520 + k * 40 + 250 * (day + 1) + Math.random() * 20,
+              press: 1013 + 4 * Math.sin(d) + Math.random() * 0.3,
+              alt: 290 + k * 2 + Math.random() * 0.5,
+            });
+          });
+        }
+        return out;
+      }
 
-// ---------- drawing ----------
-const fmtTime = ms => new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const ago = ms => { const m = Math.round((Date.now() - ms) / 60e3);
-  return m < 1 ? "just now" : m < 90 ? `${m} min ago` : m < 2880 ? `${Math.round(m/60)} h ago` : `${Math.round(m/1440)} days ago`; };
+      // ---------- drawing ----------
+      const fmtTime = (ms) =>
+        new Date(ms).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      const ago = (ms) => {
+        const m = Math.round((Date.now() - ms) / 60e3);
+        return m < 1
+          ? "just now"
+          : m < 90
+            ? `${m} min ago`
+            : m < 2880
+              ? `${Math.round(m / 60)} h ago`
+              : `${Math.round(m / 1440)} days ago`;
+      };
 
-function render() {
-  const all = allSensors();
-  const sensors = all.filter(id => !hidden.has(id));
-  const colour = Object.fromEntries(all.map((id, i) => [id, PALETTE[i % PALETTE.length]]));
-  const { tMin, tMax, view } = currentView();
+      function render() {
+        const all = allSensors();
+        const sensors = all.filter((id) => !hidden.has(id));
+        const colour = Object.fromEntries(
+          all.map((id, i) => [id, PALETTE[i % PALETTE.length]]),
+        );
+        const { tMin, tMax, view } = currentView();
 
-  // typical gap between packets of a sensor -> where to break lines
-  const step = {};
-  sensors.forEach(id => {
-    const ts = view.filter(r => r.id === id).map(r => r.t).sort((a, b) => a - b);
-    const d = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b);
-    step[id] = d.length ? Math.max(d[Math.floor(d.length / 2)] * 2.5, 60e3) : 3600e3;
-  });
+        // typical gap between packets of a sensor -> where to break lines
+        const step = {};
+        sensors.forEach((id) => {
+          const ts = view
+            .filter((r) => r.id === id)
+            .map((r) => r.t)
+            .sort((a, b) => a - b);
+          const d = ts
+            .slice(1)
+            .map((t, i) => t - ts[i])
+            .sort((a, b) => a - b);
+          step[id] = d.length
+            ? Math.max(d[Math.floor(d.length / 2)] * 2.5, 60e3)
+            : 3600e3;
+        });
 
-  // top tiles: most recent value per sensor, averaged across sensors seen recently
-  const tiles = document.getElementById("tiles"); tiles.innerHTML = "";
-  METRICS.forEach(m => {
-    const vals = [];
-    sensors.forEach(id => {
-      const last = [...view].reverse().find(r => r.id === id && r[m.key] !== null);
-      if (last && tMax - last.t < 3 * 3600e3) vals.push(last[m.key]);
-    });
-    const v = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    tiles.insertAdjacentHTML("beforeend", `<div class="tile"><div class="label">${m.label}</div>
+        // top tiles: most recent value per sensor, averaged across sensors seen recently
+        const tiles = document.getElementById("tiles");
+        tiles.innerHTML = "";
+        METRICS.forEach((m) => {
+          const vals = [];
+          sensors.forEach((id) => {
+            const last = [...view]
+              .reverse()
+              .find((r) => r.id === id && r[m.key] !== null);
+            if (last && tMax - last.t < 3 * 3600e3) vals.push(last[m.key]);
+          });
+          const v = vals.length
+            ? vals.reduce((a, b) => a + b, 0) / vals.length
+            : null;
+          tiles.insertAdjacentHTML(
+            "beforeend",
+            `<div class="tile"><div class="label">${m.label}</div>
       <div class="value">${v === null ? "—" : v.toFixed(m.dec)}<span class="unit">${v === null ? "" : m.unit}</span></div>
-      <div class="note">${vals.length ? `avg of ${vals.length} sensor${vals.length > 1 ? "s" : ""}` : "no recent data"}</div></div>`);
-  });
+      <div class="note">${vals.length ? `avg of ${vals.length} sensor${vals.length > 1 ? "s" : ""}` : "no recent data"}</div></div>`,
+          );
+        });
 
-  // sensor chips
-  const box = document.getElementById("sensors");
-  box.innerHTML = "";
-  all.forEach(id => {
-    const b = document.createElement("button");
-    b.className = "chip" + (hidden.has(id) ? " hidden" : "");
-    b.title = hidden.has(id) ? "Click to show" : "Click to hide";
-    b.setAttribute("aria-pressed", String(!hidden.has(id)));
-    b.innerHTML = `<span class="sw"></span><b></b><small></small>`;
-    b.children[0].style.background = colour[id];
-    b.children[1].textContent = id;                      // textContent: sheet text is never run as HTML
-    b.children[2].textContent = rows.some(r => r.id === id) ? `${custom ? "last in range" : "last heard"} ${ago(known.get(id))}` : "nothing in range";
-    b.onclick = () => { hidden.has(id) ? hidden.delete(id) : hidden.add(id); render(); };
-    box.appendChild(b);
-  });
+        // sensor chips
+        const box = document.getElementById("sensors");
+        box.innerHTML = "";
+        all.forEach((id) => {
+          const b = document.createElement("button");
+          b.className = "chip" + (hidden.has(id) ? " hidden" : "");
+          b.title = hidden.has(id) ? "Click to show" : "Click to hide";
+          b.setAttribute("aria-pressed", String(!hidden.has(id)));
+          b.innerHTML = `<span class="sw"></span><b></b><small></small>`;
+          b.children[0].style.background = colour[id];
+          b.children[1].textContent = id; // textContent: sheet text is never run as HTML
+          b.children[2].textContent = rows.some((r) => r.id === id)
+            ? `${custom ? "last in range" : "last heard"} ${ago(known.get(id))}`
+            : "nothing in range";
+          b.onclick = () => {
+            hidden.has(id) ? hidden.delete(id) : hidden.add(id);
+            render();
+          };
+          box.appendChild(b);
+        });
 
-  // charts
-  const grid = document.getElementById("grid");
-  METRICS.forEach(m => {
-    const datasets = sensors.map(id => {
-      const pts = [];
-      let prev = null;
-      view.filter(r => r.id === id && r[m.key] !== null).sort((a, b) => a.t - b.t).forEach(r => {
-        if (prev !== null && r.t - prev > step[id]) pts.push({ x: prev + 1, y: null });   // break the line = gap
-        pts.push({ x: r.t, y: r[m.key] }); prev = r.t;
-      });
-      return { label: id, data: pts, borderColor: colour[id], backgroundColor: colour[id],
-               borderWidth: 2, pointRadius: pts.length > 300 ? 0 : 2, tension: .25, spanGaps: false };
-    });
-    if (!charts[m.key]) {
-      grid.insertAdjacentHTML("beforeend", `<div class="card"><h2>${m.label} <span>${m.unit}</span></h2><div class="chartbox"><canvas id="c-${m.key}"></canvas></div></div>`);
-      const cv = document.getElementById("c-" + m.key);
-      cv.addEventListener("dblclick", () => { const c = charts[m.key]; resetChart(c); if (!Object.values(charts).some(x => x._zoomed)) document.getElementById("resetZoom").style.display = "none"; render(); });
-      charts[m.key] = new Chart(document.getElementById("c-" + m.key), {
-        type: "line", data: { datasets },
-        options: { responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
-          interaction: { mode: "nearest", axis: "x", intersect: false },
-          plugins: { legend: { display: false },
-            zoom: { zoom: { drag: { enabled: true, backgroundColor: "rgba(59,108,255,.15)", borderColor: "#3b6cff", borderWidth: 1 },
-                            mode: "xy", onZoomComplete: ({ chart }) => markZoomed(chart) } },
-            tooltip: { callbacks: { title: i => fmtTime(i[0].parsed.x), label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(m.dec + 1)} ${m.unit}` } } },
-          scales: { x: { type: "linear", ticks: { maxTicksLimit: 6, callback: v => fmtTime(v) }, grid: { display: false } },
-                    y: { grace: "8%", grid: { color: "rgba(128,140,170,.15)" } } } }
-      });
-    }
-    const c = charts[m.key];
-    c.data.datasets = datasets;
-    if (!c._zoomed) { c.options.scales.x.min = tMin; c.options.scales.x.max = tMax; }
-    c.update();
-  });
-  const newest = view.reduce((m, r) => Math.max(m, r.t), 0);
-  document.getElementById("status").textContent = !view.length
-    ? (all.length && !sensors.length ? "All sensors are switched off" : "No data in this time range")
-    : `${sensors.length} of ${all.length} sensors · ${view.length.toLocaleString()} readings · ` +
-      (custom ? `${fmtTime(tMin)} to ${fmtTime(tMax)}` : `latest ${fmtTime(newest)} (${ago(newest)})`);
-  document.getElementById("dot").className = "dot" + (!custom && Date.now() - newest > 3 * 3600e3 ? " off" : "");
-}
+        // charts
+        const grid = document.getElementById("grid");
+        METRICS.forEach((m) => {
+          const datasets = sensors.map((id) => {
+            const pts = [];
+            let prev = null;
+            view
+              .filter((r) => r.id === id && r[m.key] !== null)
+              .sort((a, b) => a.t - b.t)
+              .forEach((r) => {
+                if (prev !== null && r.t - prev > step[id])
+                  pts.push({ x: prev + 1, y: null }); // break the line = gap
+                pts.push({ x: r.t, y: r[m.key] });
+                prev = r.t;
+              });
+            return {
+              label: id,
+              data: pts,
+              borderColor: colour[id],
+              backgroundColor: colour[id],
+              borderWidth: 2,
+              pointRadius: pts.length > 300 ? 0 : 2,
+              tension: 0.25,
+              spanGaps: false,
+            };
+          });
+          if (!charts[m.key]) {
+            grid.insertAdjacentHTML(
+              "beforeend",
+              `<div class="card"><div class="cardhead"><h2>${m.label} <span>${m.unit}</span></h2><div class="tools">
+        <button data-mode="zoom" title="Drag to zoom" aria-label="Drag to zoom ${m.label}">${ICONS.zoom}</button>
+        <button data-mode="pan" title="Drag to move around" aria-label="Drag to pan ${m.label}">${ICONS.pan}</button></div></div><div class="chartbox"><canvas id="c-${m.key}"></canvas></div></div>`,
+            );
+            const cv = document.getElementById("c-" + m.key);
+            cv.addEventListener("dblclick", () => {
+              const c = charts[m.key];
+              resetChart(c);
+              if (!Object.values(charts).some((x) => x._zoomed))
+                document.getElementById("resetZoom").style.display = "none";
+              render();
+            });
+            charts[m.key] = new Chart(document.getElementById("c-" + m.key), {
+              type: "line",
+              data: { datasets },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                parsing: false,
+                interaction: { mode: "nearest", axis: "x", intersect: false },
+                plugins: {
+                  legend: { display: false },
+                  zoom: {
+                    zoom: {
+                      drag: {
+                        enabled: true,
+                        threshold: MIN_DRAG * 1.5,
+                        backgroundColor: "rgba(59,108,255,.15)",
+                        borderColor: "#3b6cff",
+                        borderWidth: 1,
+                      },
+                      pinch: { enabled: true },
+                      mode: boxMode,
+                      onZoomComplete: ({ chart }) => markZoomed(chart),
+                    },
+                    pan: {
+                      enabled: true,
+                      mode: "xy",
+                      onPanComplete: ({ chart }) => markZoomed(chart),
+                    },
+                  },
+                  tooltip: {
+                    callbacks: {
+                      title: (i) => fmtTime(i[0].parsed.x),
+                      label: (c) =>
+                        `${c.dataset.label}: ${c.parsed.y.toFixed(m.dec + 1)} ${m.unit}`,
+                    },
+                  },
+                },
+                scales: {
+                  x: {
+                    type: "linear",
+                    ticks: { maxTicksLimit: 6, callback: (v) => fmtTime(v) },
+                    grid: { display: false },
+                  },
+                  y: { grace: "8%", grid: { color: "rgba(128,140,170,.15)" } },
+                },
+              },
+            });
+            cv.addEventListener(
+              "mousedown",
+              (e) => (drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }),
+            );
+            const buttons = cv.closest(".card").querySelectorAll("[data-mode]");
+            buttons.forEach(
+              (b) =>
+                (b.onclick = () => setDragMode(charts[m.key], b.dataset.mode)),
+            );
+            setDragMode(charts[m.key], "zoom"); // created with pan on so touch support gets set up, then switched
+          }
+          const c = charts[m.key];
+          c.data.datasets = datasets;
+          if (!c._zoomed) {
+            c.options.scales.x.min = tMin;
+            c.options.scales.x.max = tMax;
+          }
+          c.update();
+        });
+        const newest = view.reduce((m, r) => Math.max(m, r.t), 0);
+        document.getElementById("status").textContent = !view.length
+          ? all.length && !sensors.length
+            ? "All sensors are switched off"
+            : "No data in this time range"
+          : `${sensors.length} of ${all.length} sensors · ${view.length.toLocaleString()} readings · ` +
+            (custom
+              ? `${fmtTime(tMin)} to ${fmtTime(tMax)}`
+              : `latest ${fmtTime(newest)} (${ago(newest)})`);
+        document.getElementById("dot").className =
+          "dot" + (!custom && Date.now() - newest > 3 * 3600e3 ? " off" : "");
+      }
 
-function allSensors() {
-  const ids = [...known.keys()].sort();
-  const real = ids.filter(id => id !== "average");
-  return real.length ? real : ids;
-}
+      function allSensors() {
+        const ids = [...known.keys()].sort();
+        const real = ids.filter((id) => id !== "average");
+        return real.length ? real : ids;
+      }
 
-// The time window on screen, and the readings in it from the sensors that are switched on.
-function currentView() {
-  const newest = rows.reduce((m, r) => Math.max(m, r.t), 0);
-  const tMax = custom ? custom.to : (newest || Date.now());
-  const tMin = custom ? custom.from : tMax - rangeMs;
-  const on = new Set(allSensors().filter(id => !hidden.has(id)));
-  return { tMin, tMax, view: rows.filter(r => r.t >= tMin && r.t <= tMax && on.has(r.id)) };
-}
+      // The time window on screen, and the readings in it from the sensors that are switched on.
+      function currentView() {
+        const newest = rows.reduce((m, r) => Math.max(m, r.t), 0);
+        const tMax = custom ? custom.to : newest || Date.now();
+        const tMin = custom ? custom.from : tMax - rangeMs;
+        const on = new Set(allSensors().filter((id) => !hidden.has(id)));
+        return {
+          tMin,
+          tMax,
+          view: rows.filter((r) => r.t >= tMin && r.t <= tMax && on.has(r.id)),
+        };
+      }
 
-function downloadCSV() {
-  const { view } = currentView();
-  if (!view.length) return;
-  const head = ["Time", "Sensor", ...METRICS.map(m => `${m.label} (${m.unit})`)];
-  const safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;       // stop spreadsheet programs running text as a formula
-  const lines = [head, ...[...view].sort((a, b) => a.t - b.t || a.id.localeCompare(b.id))
-    .map(r => [stamp(r.t), safe(r.id.replace(/[",\r\n]/g, "")), ...METRICS.map(m => r[m.key] ?? "")])];
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.join(",")).join("\r\n")], { type: "text/csv" }));
-  const day = ms => stamp(ms).slice(0, 10);
-  link.download = `iaq_${day(view[0].t)}_to_${day(view[view.length - 1].t)}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
+      function downloadCSV() {
+        const { view } = currentView();
+        if (!view.length) return;
+        const head = [
+          "Time",
+          "Sensor",
+          ...METRICS.map((m) => `${m.label} (${m.unit})`),
+        ];
+        const safe = (v) => (/^[=+\-@]/.test(v) ? "'" + v : v); // stop spreadsheet programs running text as a formula
+        const lines = [
+          head,
+          ...[...view]
+            .sort((a, b) => a.t - b.t || a.id.localeCompare(b.id))
+            .map((r) => [
+              stamp(r.t),
+              safe(r.id.replace(/[",\r\n]/g, "")),
+              ...METRICS.map((m) => r[m.key] ?? ""),
+            ]),
+        ];
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(
+          new Blob(["\ufeff" + lines.map((l) => l.join(",")).join("\r\n")], {
+            type: "text/csv",
+          }),
+        );
+        const day = (ms) => stamp(ms).slice(0, 10);
+        link.download = `iaq_${day(view[0].t)}_to_${day(view[view.length - 1].t)}.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      }
 
-// Each chart zooms on its own. Remember which ones are zoomed so auto-refresh doesn't undo it.
-function markZoomed(chart) {
-  chart._zoomed = true;
-  document.getElementById("resetZoom").style.display = "";
-}
-function resetChart(c) {
-  c.resetZoom();                       // may fire the zoom callback, so clear the flag after
-  c._zoomed = false;
-  c.options.scales.y.min = undefined; c.options.scales.y.max = undefined;
-}
-function resetZoom() {
-  Object.values(charts).forEach(resetChart);
-  document.getElementById("resetZoom").style.display = "none";
-  if (rows.length) render();
-}
+      // A long, flat box zooms only the time axis; a tall, thin one only the values.
+      function boxMode() {
+        if (drag && drag.dx >= MIN_DRAG && drag.dy < MIN_DRAG) return "x";
+        if (drag && drag.dy >= MIN_DRAG && drag.dx < MIN_DRAG) return "y";
+        return "xy";
+      }
+      // Measured in the capture phase so it is up to date before the zoom plugin reads it.
+      ["mousemove", "mouseup"].forEach((type) =>
+        document.addEventListener(
+          type,
+          (e) => {
+            if (drag && (type === "mouseup" || e.buttons)) {
+              drag.dx = Math.abs(e.clientX - drag.x);
+              drag.dy = Math.abs(e.clientY - drag.y);
+            }
+          },
+          true,
+        ),
+      );
 
-function buildControls() {
-  const el = document.getElementById("controls");
-  const rz = document.createElement("button");
-  rz.id = "resetZoom"; rz.textContent = "Reset zoom"; rz.style.display = "none"; rz.onclick = resetZoom;
-  el.appendChild(rz);
-  RANGES.forEach(([name, ms]) => {
-    const b = document.createElement("button");
-    b.textContent = name; b.className = "range" + (ms === rangeMs ? " on" : "");
-    b.onclick = () => {
-      const wasCustom = custom !== null;
-      rangeMs = ms; custom = null; highlight(b); resetZoom();
-      if (wasCustom) refresh();                        // the last week has to be downloaded again
-    };
-    el.appendChild(b);
-  });
+      // mode is what dragging on this chart does: "zoom" or "pan"
+      function setDragMode(c, mode) {
+        c.options.plugins.zoom.zoom.drag.enabled = mode === "zoom";
+        c.options.plugins.zoom.pan.enabled = mode === "pan";
+        c.update("none");
+        // In zoom mode a finger swipe still scrolls the page; in pan mode it moves the chart.
+        c.canvas.style.touchAction = mode === "pan" ? "none" : "pan-y";
+        c.canvas.style.cursor = mode === "pan" ? "grab" : "crosshair";
+        c.canvas
+          .closest(".card")
+          .querySelectorAll("[data-mode]")
+          .forEach((x) => {
+            x.classList.toggle("on", x.dataset.mode === mode);
+            x.setAttribute("aria-pressed", String(x.dataset.mode === mode));
+          });
+      }
 
-  document.getElementById("download").onclick = downloadCSV;
-  document.getElementById("apply").onclick = () => {
-    const from = new Date(document.getElementById("from").value).getTime();
-    const to = new Date(document.getElementById("to").value).getTime() + 59999;   // include the whole last minute
-    if (!(from < to)) { showMessage("Pick both a <b>From</b> and a later <b>To</b> date and time."); return; }
-    custom = { from, to }; highlight(document.getElementById("apply")); resetZoom(); refresh();
-  };
-}
+      // Each chart zooms on its own. Remember which ones are zoomed so auto-refresh doesn't undo it.
+      function markZoomed(chart) {
+        chart._zoomed = true;
+        document.getElementById("resetZoom").style.display = "";
+      }
+      function resetChart(c) {
+        c.resetZoom(); // may fire the zoom callback, so clear the flag after
+        c._zoomed = false;
+        c.options.scales.y.min = undefined;
+        c.options.scales.y.max = undefined;
+      }
+      function resetZoom() {
+        Object.values(charts).forEach(resetChart);
+        document.getElementById("resetZoom").style.display = "none";
+        if (rows.length) render();
+      }
 
-function highlight(button) {
-  document.querySelectorAll(".range, #apply").forEach(x => x.classList.remove("on"));
-  button.classList.add("on");
-}
+      function buildControls() {
+        const el = document.getElementById("controls");
+        const rz = document.createElement("button");
+        rz.id = "resetZoom";
+        rz.textContent = "Reset zoom";
+        rz.style.display = "none";
+        rz.onclick = resetZoom;
+        el.appendChild(rz);
+        RANGES.forEach(([name, ms]) => {
+          const b = document.createElement("button");
+          b.textContent = name;
+          b.className = "range" + (ms === rangeMs ? " on" : "");
+          b.onclick = () => {
+            const wasCustom = custom !== null;
+            rangeMs = ms;
+            custom = null;
+            highlight(b);
+            resetZoom();
+            if (wasCustom) refresh(); // the last week has to be downloaded again
+          };
+          el.appendChild(b);
+        });
 
-function showMessage(html) {
-  const msg = document.getElementById("msg");
-  msg.innerHTML = html; msg.style.display = html ? "block" : "none";
-}
+        document.getElementById("download").onclick = downloadCSV;
+        document.getElementById("apply").onclick = () => {
+          const from = new Date(
+            document.getElementById("from").value,
+          ).getTime();
+          const to =
+            new Date(document.getElementById("to").value).getTime() + 59999; // include the whole last minute
+          if (!(from < to)) {
+            showMessage(
+              "Pick both a <b>From</b> and a later <b>To</b> date and time.",
+            );
+            return;
+          }
+          custom = { from, to };
+          highlight(document.getElementById("apply"));
+          resetZoom();
+          refresh();
+        };
+      }
 
-let latestRequest = 0;
-async function refresh() {
-  const request = ++latestRequest;
-  const from = custom ? custom.from : Date.now() - PRESET_FETCH_DAYS * 86400e3;
-  document.getElementById("status").textContent = "Loading…";
-  try {
-    const loaded = await loadSheet(from, custom ? custom.to : null);
-    if (request !== latestRequest) return;             // a newer choice was made while waiting
-    rows = loaded;
-    if (!custom) known.clear();
-    const seen = new Map();
-    rows.forEach(r => seen.set(r.id, Math.max(seen.get(r.id) || 0, r.t)));
-    seen.forEach((t, id) => known.set(id, t));
-    showMessage("");
-    render();
-  } catch (e) {
-    if (request !== latestRequest) return;
-    document.getElementById("dot").className = "dot off";
-    document.getElementById("status").textContent = "Could not load the sheet";
-    showMessage(`<b>Couldn't read the Google Sheet</b> (${e.message}).<br>
+      function highlight(button) {
+        document
+          .querySelectorAll(".range, #apply")
+          .forEach((x) => x.classList.remove("on"));
+        button.classList.add("on");
+      }
+
+      function showMessage(html) {
+        const msg = document.getElementById("msg");
+        msg.innerHTML = html;
+        msg.style.display = html ? "block" : "none";
+      }
+
+      let latestRequest = 0;
+      async function refresh() {
+        const request = ++latestRequest;
+        const from = custom
+          ? custom.from
+          : Date.now() - PRESET_FETCH_DAYS * 86400e3;
+        document.getElementById("status").textContent = "Loading…";
+        try {
+          const loaded = await loadSheet(from, custom ? custom.to : null);
+          if (request !== latestRequest) return; // a newer choice was made while waiting
+          rows = loaded;
+          if (!custom) known.clear();
+          const seen = new Map();
+          rows.forEach((r) =>
+            seen.set(r.id, Math.max(seen.get(r.id) || 0, r.t)),
+          );
+          seen.forEach((t, id) => known.set(id, t));
+          showMessage("");
+          render();
+        } catch (e) {
+          if (request !== latestRequest) return;
+          document.getElementById("dot").className = "dot off";
+          document.getElementById("status").textContent =
+            "Could not load the sheet";
+          showMessage(`<b>Couldn't read the Google Sheet</b> (${e.message}).<br>
       In the sheet click <b>Share &rarr; General access &rarr; Anyone with the link &rarr; Viewer</b>, then reload.
       To just preview the look, add <code>?demo</code> to the address.`);
-  }
-}
+        }
+      }
 
-buildControls();
-refresh();
-setInterval(refresh, REFRESH_MINUTES * 60e3);
-</script>
-</body>
+      buildControls();
+      refresh();
+      setInterval(refresh, REFRESH_MINUTES * 60e3);
+    </script>
+  </body>
 </html>
