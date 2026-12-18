@@ -809,7 +809,14 @@
                     grace: "8%",
                     grid: { color: "rgba(128,140,170,.15)" },
                     afterFit: (axis) => (axis.width = 48), // fixed width so the plot never shifts sideways
-                    ticks: { includeBounds: false },       // skip the odd-looking top and bottom numbers
+                    // Do NOT set includeBounds: false here: it rounds the axis limits to whole steps,
+                    // so every small pan stretched the graph a bit more. Just leave odd end numbers blank.
+                    ticks: {
+                      callback: function (v, i, ticks) {
+                        const odd = (i === 0 || i === ticks.length - 1) && Math.abs(v * 10 - Math.round(v * 10)) > 1e-6;
+                        return odd ? "" : Chart.Ticks.formatters.numeric.call(this, v, i, ticks);
+                      },
+                    },
                   },
                 },
               },
