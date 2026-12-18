@@ -330,7 +330,7 @@
     </main>
     <footer>
       Tip: click a sensor to hide or show it. On each chart, pick the magnifier
-      to drag a zoom box, or the arrows to drag the chart around (you can also scroll over a graph to zoom; on phones,
+      to drag sideways or up and down and zoom that one axis, or the arrows to drag the chart around (you can also scroll over a graph to zoom; on phones,
       pinch to zoom). Double-click a chart to reset it, or press Reset zoom for
       all.<br />
       Sensors &rarr; Zigbee hub &rarr; Particle Boron &rarr; Google Sheet &rarr;
@@ -947,11 +947,11 @@
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }
 
-      // A long, flat box zooms only the time axis; a tall, thin one only the values.
+      // A drag zooms one axis only: mostly sideways zooms time, mostly up or down zooms values.
+      // Scrolling and pinching (no drag in progress) still zoom both.
       function boxMode() {
-        if (drag && drag.dx >= MIN_DRAG && drag.dy < MIN_DRAG) return "x";
-        if (drag && drag.dy >= MIN_DRAG && drag.dx < MIN_DRAG) return "y";
-        return "xy";
+        if (!drag) return "xy";
+        return drag.dx >= drag.dy ? "x" : "y";
       }
       // Measured in the capture phase so it is up to date before the zoom plugin reads it.
       ["mousemove", "mouseup"].forEach((type) =>
