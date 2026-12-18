@@ -344,6 +344,7 @@
       const METRICS = [
         {
           key: "temp",
+          range: [-20, 50], // normal y-axis bottom and top
           label: "Temperature",
           unit: "°C",
           dec: 1,
@@ -351,6 +352,7 @@
         },
         {
           key: "hum",
+          range: [0, 100], // normal y-axis bottom and top
           label: "Humidity",
           unit: "%",
           dec: 0,
@@ -360,6 +362,7 @@
         // { key: "pm25", label: "PM2.5", unit: "µg/m³", dec: 1, aliases: ["pm", "pm25", "pm2.5", "pm2_5"] },
         {
           key: "co2",
+          range: [300, 1200], // normal y-axis bottom and top
           label: "CO₂",
           unit: "ppm",
           dec: 0,
@@ -367,6 +370,7 @@
         },
         {
           key: "press",
+          range: [950, 1000], // normal y-axis bottom and top
           label: "Pressure",
           unit: "hPa",
           dec: 0,
@@ -374,6 +378,7 @@
         },
         {
           key: "alt",
+          range: [0, 600], // normal y-axis bottom and top
           label: "Altitude",
           unit: "m",
           dec: 0,
@@ -809,7 +814,9 @@
                     grid: { color: "rgba(128,140,170,.15)" }, // faint line at each time label
                   },
                   y: {
-                    grace: "8%",
+                    // The axis covers at least this range, and stretches if a reading falls outside it.
+                    suggestedMin: m.range[0],
+                    suggestedMax: m.range[1],
                     grid: { color: "rgba(128,140,170,.15)" },
                     afterFit: (axis) => (axis.width = 48), // fixed width so the plot never shifts sideways
                     // Do NOT set includeBounds: false here: it rounds the axis limits to whole steps,
