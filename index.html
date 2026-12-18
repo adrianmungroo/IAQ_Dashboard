@@ -325,7 +325,7 @@
     </main>
     <footer>
       Tip: click a sensor to hide or show it. On each chart, pick the magnifier
-      to drag a zoom box, or the arrows to drag the chart around (on phones,
+      to drag a zoom box, or the arrows to drag the chart around (you can also scroll over a graph to zoom; on phones,
       pinch to zoom). Double-click a chart to reset it, or press Reset zoom for
       all.<br />
       Sensors &rarr; Zigbee hub &rarr; Particle Boron &rarr; Google Sheet &rarr;
@@ -778,6 +778,7 @@
                         borderWidth: 1,
                       },
                       pinch: { enabled: true },
+                      wheel: { enabled: true, speed: 0.1 }, // mouse scroll over a graph zooms it
                       mode: boxMode,
                       onZoomComplete: ({ chart }) => markZoomed(chart),
                     },
@@ -918,6 +919,8 @@
               drag.dx = Math.abs(e.clientX - drag.x);
               drag.dy = Math.abs(e.clientY - drag.y);
             }
+            // Forget the box once it has been used, or its shape would also limit scroll and pinch zoom.
+            if (type === "mouseup") setTimeout(() => (drag = null), 0);
           },
           true,
         ),
@@ -959,6 +962,12 @@
           setTimeout(() => { c._dragging = false; clearTip(c); }, 0); // after the zoom or pan has finished
         }, true),
       );
+
+      // Scrolling to zoom should not leave the hover box in the way either.
+      document.addEventListener("wheel", (e) => {
+        const c = Object.values(charts).find((x) => x.canvas === e.target);
+        if (c && c.tooltip.getActiveElements().length) clearTip(c);
+      }, { capture: true, passive: true });
 
       // mode is what dragging on this chart does: "zoom" or "pan"
       function setDragMode(c, mode) {
