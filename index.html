@@ -162,6 +162,7 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
+      .units { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
       .rangebar #download {
         margin-left: auto;
       }
@@ -312,6 +313,10 @@
         <label>From <input type="datetime-local" id="from" /></label>
         <label>To <input type="datetime-local" id="to" /></label>
         <button id="apply">Show range</button>
+        <span class="units">Units:
+          <button data-units="si" title="°C, hPa, metres">SI</button>
+          <button data-units="imperial" title="°F, inHg, feet">Imperial</button>
+        </span>
         <button id="download">Download data (CSV)</button>
       </div>
       <div id="msg"></div>
@@ -344,6 +349,7 @@
       const METRICS = [
         {
           key: "temp",
+          imperial: { unit: "°F", dec: 1, range: [0, 120], convert: (v) => (v * 9) / 5 + 32 },
           range: [-20, 50], // normal y-axis bottom and top
           label: "Temperature",
           unit: "°C",
@@ -370,6 +376,7 @@
         },
         {
           key: "press",
+          imperial: { unit: "inHg", dec: 2, range: [28, 30], convert: (v) => v * 0.02953 },
           range: [950, 1000], // normal y-axis bottom and top
           label: "Pressure",
           unit: "hPa",
@@ -378,6 +385,7 @@
         },
         {
           key: "alt",
+          imperial: { unit: "ft", dec: 0, range: [0, 2000], convert: (v) => v * 3.28084 },
           range: [0, 600], // normal y-axis bottom and top
           label: "Altitude",
           unit: "m",
@@ -413,6 +421,27 @@
       let custom = null; // {from, to} in ms when a custom date range is showing
       const hidden = new Set(); // sensor ids switched off
       const known = new Map(); // sensor id -> last time heard, among everything loaded so far
+
+      // ---------- units ----------
+      // The sheet and all the stored readings stay in SI; conversion happens only when showing or downloading.
+      let imperial = false;
+      try { imperial = localStorage.getItem("iaqUnits") === "imperial"; } catch (e) {}
+      const inUnits = (m) => (imperial && m.imperial ? m.imperial : m); // unit, dec and range to show
+      const convert = (m, v) => (v === null || !imperial || !m.imperial ? v : m.imperial.convert(v));
+
+      function showUnitButtons() {
+        document.querySelectorAll("[data-units]").forEach((b) => {
+          const on = (b.dataset.units === "imperial") === imperial;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+      }
+      function setUnits(name) {
+        imperial = name === "imperial";
+        try { localStorage.setItem("iaqUnits", name); } catch (e) {}
+        showUnitButtons();
+        resetZoom(); // a zoomed axis would still be in the old units
+      }
 
       // ---------- reading the sheet ----------
       function parseCSV(text) {
@@ -694,7 +723,7 @@
           tiles.insertAdjacentHTML(
             "beforeend",
             `<div class="tile"><div class="label">${m.label}</div>
-      <div class="value">${v === null ? "—" : v.toFixed(m.dec)}<span class="unit">${v === null ? "" : m.unit}</span></div>
+      <div class="value">${v === null ? "—" : convert(m, v).toFixed(inUnits(m).dec)}<span class="unit">${v === null ? "" : inUnits(m).unit}</span></div>
       <div class="note">${vals.length ? `avg of ${vals.length} sensor${vals.length > 1 ? "s" : ""}` : "no recent data"}</div></div>`,
           );
         });
@@ -732,7 +761,7 @@
               .forEach((r) => {
                 if (prev !== null && r.t - prev > step[id])
                   pts.push({ x: prev + 1, y: null }); // break the line = gap
-                pts.push({ x: r.t, y: r[m.key] });
+                pts.push({ x: r.t, y: convert(m, r[m.key]) });
                 prev = r.t;
               });
             return {
@@ -751,7 +780,7 @@
           if (!charts[m.key]) {
             grid.insertAdjacentHTML(
               "beforeend",
-              `<div class="card"><div class="cardhead"><h2>${m.label} <span>${m.unit}</span></h2><div class="tools">
+              `<div class="card"><div class="cardhead"><h2>${m.label} <span id="u-${m.key}"></span></h2><div class="tools">
         <button data-mode="zoom" title="Drag to zoom" aria-label="Drag to zoom ${m.label}">${ICONS.zoom}</button>
         <button data-mode="pan" title="Drag to move around" aria-label="Drag to pan ${m.label}">${ICONS.pan}</button></div></div><div class="chartbox"><canvas id="c-${m.key}"></canvas></div></div>`,
             );
@@ -799,7 +828,7 @@
                     callbacks: {
                       title: (i) => fmtTime(i[0].parsed.x),
                       label: (c) =>
-                        `${c.dataset.label}: ${c.parsed.y.toFixed(m.dec + 1)} ${m.unit}`,
+                        `${c.dataset.label}: ${c.parsed.y.toFixed(inUnits(m).dec + 1)} ${inUnits(m).unit}`,
                     },
                   },
                 },
@@ -815,8 +844,8 @@
                   },
                   y: {
                     // The axis covers at least this range, and stretches if a reading falls outside it.
-                    suggestedMin: m.range[0],
-                    suggestedMax: m.range[1],
+                    suggestedMin: inUnits(m).range[0],
+                    suggestedMax: inUnits(m).range[1],
                     grid: { color: "rgba(128,140,170,.15)" },
                     afterFit: (axis) => (axis.width = 48), // fixed width so the plot never shifts sideways
                     // Do NOT set includeBounds: false here: it rounds the axis limits to whole steps,
@@ -844,6 +873,9 @@
           }
           const c = charts[m.key];
           c.data.datasets = datasets;
+          c.options.scales.y.suggestedMin = inUnits(m).range[0];
+          c.options.scales.y.suggestedMax = inUnits(m).range[1];
+          document.getElementById("u-" + m.key).textContent = inUnits(m).unit;
           if (!c._zoomed) {
             c.options.scales.x.min = tMin;
             c.options.scales.x.max = tMax;
@@ -888,7 +920,7 @@
         const head = [
           "Time",
           "Sensor",
-          ...METRICS.map((m) => `${m.label} (${m.unit})`),
+          ...METRICS.map((m) => `${m.label} (${inUnits(m).unit})`),
         ];
         const safe = (v) => (/^[=+\-@]/.test(v) ? "'" + v : v); // stop spreadsheet programs running text as a formula
         const lines = [
@@ -898,7 +930,9 @@
             .map((r) => [
               stamp(r.t),
               safe(r.id.replace(/[",\r\n]/g, "")),
-              ...METRICS.map((m) => r[m.key] ?? ""),
+              ...METRICS.map((m) =>
+                r[m.key] === null || r[m.key] === undefined ? "" : +convert(m, r[m.key]).toFixed(2),
+              ),
             ]),
         ];
         const link = document.createElement("a");
@@ -1035,6 +1069,8 @@
           el.appendChild(b);
         });
 
+        document.querySelectorAll("[data-units]").forEach((b) => (b.onclick = () => setUnits(b.dataset.units)));
+        showUnitButtons();
         document.getElementById("download").onclick = downloadCSV;
         document.getElementById("apply").onclick = () => {
           const from = new Date(
