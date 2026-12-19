@@ -164,7 +164,8 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
-      .units { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
+      .tile .over { font-size: 13px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+      .units { flex-wrap: wrap; display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
       .rangebar #download {
         margin-left: auto;
       }
@@ -318,6 +319,11 @@
         <span class="units">Units:
           <button data-units="si" title="°C, hPa, metres">SI</button>
           <button data-units="imperial" title="°F, inHg, feet">Imperial</button>
+        </span>
+        <span class="units">Graphs show:
+          <button data-avg="none" class="on" aria-pressed="true">Every reading</button>
+          <button data-avg="hour" aria-pressed="false">Hourly average</button>
+          <button data-avg="day" aria-pressed="false">Daily average</button>
         </span>
         <button id="download">Download data (CSV)</button>
       </div>
@@ -684,6 +690,36 @@
               : `${Math.round(m / 1440)} days ago`;
       };
 
+      // ---------- averages ----------
+      let avgBy = "none"; // what the graphs show: "none" (every reading), "hour" or "day"
+      const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
+      const valuesOf = (list, key) => list.map((r) => r[key]).filter((v) => v !== null && v !== undefined);
+
+      // One row per sensor per clock hour or calendar day. Empty hours or days simply have no row (a gap).
+      function averaged(view, tMin, tMax) {
+        const groups = new Map();
+        view.forEach((r) => {
+          const d = new Date(r.t);
+          if (avgBy === "day") d.setHours(0, 0, 0, 0);
+          else d.setMinutes(0, 0, 0);
+          const from = d.getTime();
+          const key = r.id + "|" + from;
+          if (!groups.has(key)) groups.set(key, { id: r.id, from, list: [] });
+          groups.get(key).list.push(r);
+        });
+        const half = avgBy === "day" ? 12 * 3600e3 : 30 * 60e3;
+        return [...groups.values()].map((g) => {
+          // plotted in the middle of its hour or day, but never outside the graph
+          const row = { id: g.id, from: g.from, t: Math.min(Math.max(g.from + half, tMin), tMax) };
+          METRICS.forEach((m) => (row[m.key] = mean(valuesOf(g.list, m.key))));
+          return row;
+        });
+      }
+      const avgTitle = (from) =>
+        avgBy === "day"
+          ? new Date(from).toLocaleDateString([], { month: "short", day: "numeric" }) + ": daily average"
+          : fmtTime(from) + ": average for the hour";
+
       function render() {
         const all = allSensors();
         const sensors = all.filter((id) => !hidden.has(id));
@@ -691,6 +727,8 @@
           all.map((id, i) => [id, PALETTE[i % PALETTE.length]]),
         );
         const { tMin, tMax, view } = currentView();
+        const plotted = avgBy === "none" ? view : averaged(view, tMin, tMax);
+        const windowName = custom ? "selected dates" : "last " + RANGES.find(([, ms]) => ms === rangeMs)[0];
 
         // typical gap between packets of a sensor -> where to break lines
         const step = {};
@@ -706,6 +744,8 @@
           step[id] = d.length
             ? Math.max(d[Math.floor(d.length / 2)] * 2.5, 60e3)
             : 3600e3;
+          if (avgBy === "hour") step[id] = 1.5 * 3600e3; // a missing hour or day breaks the line
+          if (avgBy === "day") step[id] = 36 * 3600e3;
         });
 
         // top tiles: most recent value per sensor, averaged across sensors seen recently
@@ -722,11 +762,14 @@
           const v = vals.length
             ? vals.reduce((a, b) => a + b, 0) / vals.length
             : null;
+          const over = mean(valuesOf(view, m.key)); // every reading in the time window
+          const show = (x) => (x === null ? "—" : `${convert(m, x).toFixed(inUnits(m).dec)} ${inUnits(m).unit}`);
           tiles.insertAdjacentHTML(
             "beforeend",
             `<div class="tile"><div class="label">${m.label}</div>
       <div class="value">${v === null ? "—" : convert(m, v).toFixed(inUnits(m).dec)}<span class="unit">${v === null ? "" : inUnits(m).unit}</span></div>
-      <div class="note">${vals.length ? `avg of ${vals.length} sensor${vals.length > 1 ? "s" : ""}` : "no recent data"}</div></div>`,
+      <div class="note">${vals.length ? `avg of ${vals.length} sensor${vals.length > 1 ? "s" : ""}` : "no recent data"}</div>
+      <div class="over">Average, ${windowName}: <b>${show(over)}</b></div></div>`,
           );
         });
 
@@ -757,13 +800,13 @@
           const datasets = sensors.map((id) => {
             const pts = [];
             let prev = null;
-            view
+            plotted
               .filter((r) => r.id === id && r[m.key] !== null)
               .sort((a, b) => a.t - b.t)
               .forEach((r) => {
                 if (prev !== null && r.t - prev > step[id])
                   pts.push({ x: prev + 1, y: null }); // break the line = gap
-                pts.push({ x: r.t, y: convert(m, r[m.key]) });
+                pts.push({ x: r.t, y: convert(m, r[m.key]), from: r.from });
                 prev = r.t;
               });
             return {
@@ -828,7 +871,7 @@
                   },
                   tooltip: {
                     callbacks: {
-                      title: (i) => fmtTime(i[0].parsed.x),
+                      title: (i) => (avgBy === "none" ? fmtTime(i[0].parsed.x) : avgTitle(i[0].raw.from)),
                       label: (c) =>
                         `${c.dataset.label}: ${c.parsed.y.toFixed(inUnits(m).dec + 1)} ${inUnits(m).unit}`,
                     },
@@ -917,8 +960,9 @@
       }
 
       function downloadCSV() {
-        const { view } = currentView();
+        const { view, tMin, tMax } = currentView();
         if (!view.length) return;
+        const out = avgBy === "none" ? view : averaged(view, tMin, tMax);
         const head = [
           "Time",
           "Sensor",
@@ -927,10 +971,10 @@
         const safe = (v) => (/^[=+\-@]/.test(v) ? "'" + v : v); // stop spreadsheet programs running text as a formula
         const lines = [
           head,
-          ...[...view]
+          ...[...out]
             .sort((a, b) => a.t - b.t || a.id.localeCompare(b.id))
             .map((r) => [
-              stamp(r.t),
+              stamp(r.from ?? r.t), // for averages: when that hour or day starts
               safe(r.id.replace(/[",\r\n]/g, "")),
               ...METRICS.map((m) =>
                 r[m.key] === null || r[m.key] === undefined ? "" : +convert(m, r[m.key]).toFixed(2),
@@ -944,7 +988,7 @@
           }),
         );
         const day = (ms) => stamp(ms).slice(0, 10);
-        link.download = `iaq_${day(view[0].t)}_to_${day(view[view.length - 1].t)}.csv`;
+        link.download = `iaq_${day(view[0].t)}_to_${day(view[view.length - 1].t)}${avgBy === "none" ? "" : avgBy === "hour" ? "_hourly" : "_daily"}.csv`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }
@@ -1073,6 +1117,17 @@
 
         document.querySelectorAll("[data-units]").forEach((b) => (b.onclick = () => setUnits(b.dataset.units)));
         showUnitButtons();
+        document.querySelectorAll("[data-avg]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              avgBy = b.dataset.avg;
+              document.querySelectorAll("[data-avg]").forEach((x) => {
+                x.classList.toggle("on", x === b);
+                x.setAttribute("aria-pressed", String(x === b));
+              });
+              if (rows.length) render();
+            }),
+        );
         document.getElementById("download").onclick = downloadCSV;
         document.getElementById("apply").onclick = () => {
           const from = new Date(
